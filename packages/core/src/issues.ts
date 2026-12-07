@@ -6,6 +6,8 @@ export interface ValidationIssue {
   readonly code: string;
   readonly source: "parse" | "client" | "server";
   readonly severity: "error" | "warning";
+  /** String parameters supplied alongside the issue. */
+  readonly params?: Readonly<Record<string, string>>;
   readonly metadata?: Readonly<Record<string, unknown>>;
 }
 
@@ -26,6 +28,7 @@ export type FailureKind =
   | "authentication"
   | "permission"
   | "not-found"
+  | "operation-disabled"
   | "conflict"
   | "rate-limit"
   | "network"

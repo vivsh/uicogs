@@ -122,6 +122,7 @@ interface ValidationIssue {
   readonly code: string;
   readonly source: "parse" | "client" | "server";
   readonly severity: "error" | "warning";
+  readonly params?: Readonly<Record<string, string>>;
   readonly metadata?: Readonly<Record<string, unknown>>;
 }
 ```
@@ -159,5 +160,10 @@ Forms convert `ParseError` issues into ordinary form issues.
 Field-level validation uses the same definitions as full-form validation. Mounted UI fields do not control validation participation.
 
 Editing a field clears server issues for that field. It does not clear unrelated server issues.
+
+An explicit response profile can translate the backend's validation envelope into these
+server issues. Vyuh, DRF, Laravel, Spring Data, JSON:API, and GraphQL profiles are in
+`@uicogs/http`; custom backends implement the core `ResponseAdapter` contract. See
+[Response adapters](response-adapters.md).
 
 See [Forms](forms.md).
