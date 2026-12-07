@@ -3732,13 +3732,18 @@ export class CollectionController<T, TKey extends EntityKey, TContext> implement
   }
 
   accumulate(enabled = true): this {
+    const enabling = enabled && !this.accumulating;
     this.accumulating = enabled;
     if (!enabled) this.accumulatedKeys = [];
+    if (enabling) this.cacheChanged(false);
     return this;
   }
 
   nextPage(): this {
-    const info = this.pageInfo as PageInfo | undefined;
+    const entry = this.currentEntry();
+    // An uncached destination has already been selected. Retry it before advancing again.
+    if (!entry && this.accumulating && this.store.getSnapshot().pageInfo !== undefined) return this;
+    const info = entry?.pageInfo as PageInfo | undefined;
     if (info && !info.hasNext) return this;
     if (
       this.pageState.index === undefined &&
@@ -3746,11 +3751,13 @@ export class CollectionController<T, TKey extends EntityKey, TContext> implement
     ) {
       throw new TypeError("Cursor pagination requires a nextToken before advancing");
     }
+    if (this.accumulating && entry && !this.accumulatedKeys.length)
+      this.accumulatedKeys = [...entry.keys];
     this.pageState =
       this.pageState.index === undefined
         ? { size: this.pageState.size, token: info?.nextToken }
         : { size: this.pageState.size, index: this.pageState.index + 1 };
-    this.rebind();
+    this.rebind(this.accumulating);
     return this;
   }
 
@@ -3776,7 +3783,13 @@ export class CollectionController<T, TKey extends EntityKey, TContext> implement
   }
 
   hasMore(): boolean {
-    return (this.pageInfo as PageInfo | undefined)?.hasNext ?? false;
+    const entry = this.currentEntry();
+    const info = entry
+      ? entry.pageInfo
+      : this.accumulating
+        ? this.store.getSnapshot().pageInfo
+        : undefined;
+    return (info as PageInfo | undefined)?.hasNext ?? false;
   }
 
   reset(): this {
@@ -3789,9 +3802,7 @@ export class CollectionController<T, TKey extends EntityKey, TContext> implement
   }
 
   all(): readonly Readonly<T>[] {
-    const entry = this.currentEntry();
-    if (!entry) return [];
-    return this.materializedKeys(entry).flatMap((key) => {
+    return this.materializedKeys().flatMap((key) => {
       const entity = this.runtime.cache.entity(this.address(), key);
       if (!entity || entity.tombstone) return [];
       const schema = this.outputSchema();
@@ -3814,11 +3825,22 @@ export class CollectionController<T, TKey extends EntityKey, TContext> implement
       policy === "cache-first" ? this.runtime.awaitCache(this.runtime.scope()) : undefined;
     if (hydration) await hydration;
     const entry = this.currentEntry();
-    if (entry && policy === "stale-while-revalidate") {
-      void this.load({ ...options, policy: "network-only" }).catch(() => undefined);
+    if (
+      entry &&
+      (policy === "stale-while-revalidate" ||
+        (policy === "cache-first" && entry.staleAt > Date.now()))
+    ) {
+      if (this.accumulating) {
+        const keys = [...new Set([...this.accumulatedKeys, ...entry.keys])];
+        if (keys.length !== this.accumulatedKeys.length) {
+          this.accumulatedKeys = keys;
+          this.rebind();
+        }
+      }
+      if (policy === "stale-while-revalidate")
+        void this.load({ ...options, policy: "network-only" }).catch(() => undefined);
       return this.all();
     }
-    if (entry && policy === "cache-first" && entry.staleAt > Date.now()) return this.all();
     this.controller = new AbortController();
     const generation = ++this.generation;
     this.store.update((state) => ({
@@ -3947,7 +3969,7 @@ export class CollectionController<T, TKey extends EntityKey, TContext> implement
       : this.definition.schema;
   }
 
-  private rebind(): void {
+  private rebind(retainPageInfo = false): void {
     this.unregisterLiveCollection?.();
     for (const unsubscribe of this.subscriptions) unsubscribe();
     if (this.definition.source.kind === "local") this.refreshLocalCollection();
@@ -3984,7 +4006,7 @@ export class CollectionController<T, TKey extends EntityKey, TContext> implement
             ),
           );
       }
-    this.cacheChanged();
+    this.cacheChanged(retainPageInfo);
   }
 
   private matchesLiveValue(value: Readonly<Record<string, unknown>>): boolean | undefined {
@@ -3999,13 +4021,16 @@ export class CollectionController<T, TKey extends EntityKey, TContext> implement
     return matchesLocalQuery(this.definition, value, query);
   }
 
-  private cacheChanged(): void {
+  private cacheChanged(retainPageInfo = true): void {
+    const entry = this.currentEntry();
+    const pageInfo = entry?.pageInfo;
+    const clearPreviousPageInfo = this.accumulating && (entry !== undefined || !retainPageInfo);
     this.store.update((state) => ({
       ...state,
       revision: state.revision + 1,
       values: this.all(),
       stale: this.stale,
-      ...(this.pageInfo !== undefined ? { pageInfo: this.pageInfo } : {}),
+      ...(pageInfo !== undefined || clearPreviousPageInfo ? { pageInfo } : {}),
     }));
   }
 
