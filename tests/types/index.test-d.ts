@@ -32,6 +32,7 @@ import {
   type ChoicePresentation,
   type UiCogsIconName,
   type UiCogsIconOverrides,
+  type ValidationIssue,
 } from "@uicogs/core";
 import { responseAdapters as httpResponseAdapters } from "@uicogs/http";
 
@@ -48,6 +49,13 @@ expectError<FieldLayout>({ filter: { xs: "wide" } });
 expectError<FieldLayout>({ filter: { placement: "hidden" } });
 expectType<ResponseAdapter>(customResponse);
 expectType<ResponseAdapter>(httpResponseAdapters.vyuh());
+const vyuhIssue = httpResponseAdapters.vyuh().errorAdapter?.adapt({ status: 422, data: {} })
+  ?.issues[0];
+expectType<Readonly<Record<string, string>> | undefined>(vyuhIssue?.params);
+declare const issue: ValidationIssue;
+expectError((issue.params = { start: "10" }));
+expectError((issue.params!["start"] = "10"));
+expectError<ValidationIssue>({ ...issue, params: { start: 10 } });
 expectType<ResponseAdapter>(httpResponseAdapters.drf());
 expectType<ResponseAdapter>(httpResponseAdapters.laravel());
 expectType<ResponseAdapter>(httpResponseAdapters.springData());

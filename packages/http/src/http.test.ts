@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import type { Transport } from "@uicogs/core";
+import { createUiCogs, fields, operation, resource, schema, type Transport } from "@uicogs/core";
 import fc from "fast-check";
 import {
   drfErrors,
@@ -16,7 +16,6 @@ import {
   poll,
   sse,
   websocket,
-  vyuhErrors,
   withQuery,
 } from "./index.js";
 
@@ -325,7 +324,18 @@ describe("HTTP adapters", () => {
       profile.pagination?.response({ status: 200, data: [{ id: 1 }] }, { index: 1, size: 25 }),
     ).toMatchObject({ pageInfo: { count: 1, hasNext: false } });
 
-    const failure = vyuhErrors().adapt({
+    const params = {
+      start: "10",
+      end: "10",
+      line: "1",
+      column: "11",
+      fix_start: "10",
+      fix_end: "10",
+      replacement: " from=example",
+      related_start: "0",
+      related_end: "4",
+    };
+    const failure = profile.errorAdapter?.adapt({
       status: 422,
       data: {
         source: "validation",
@@ -333,17 +343,101 @@ describe("HTTP adapters", () => {
         detail: "Validation failed.",
         errors: {
           title: [{ code: "required", message: "Required." }],
-          profile: { email: [{ code: "invalid", message: "Invalid email." }] },
+          draft: { text: [{ code: "missing_source", message: "Choose a source.", params }] },
           non_field_errors: [{ code: "conflict", message: "Fields disagree." }],
         },
       },
     });
-    expect(failure).toMatchObject({ kind: "validation", message: "Validation failed." });
+    expect(failure).toMatchObject({
+      kind: "validation",
+      status: 422,
+      message: "Validation failed.",
+      retryable: false,
+    });
     expect(failure?.issues).toMatchObject([
       { path: ["title"], code: "required", message: "Required." },
-      { path: ["profile", "email"], code: "invalid", message: "Invalid email." },
+      { path: ["draft", "text"], code: "missing_source", message: "Choose a source.", params },
       { path: [], code: "conflict", message: "Fields disagree." },
     ]);
+    expect(failure?.issues[0]).not.toHaveProperty("params");
+    expect(failure?.issues[2]).not.toHaveProperty("params");
+    expect(failure?.issues[1]?.params).not.toBe(params);
+    expect(Object.isFrozen(failure?.issues[1]?.params)).toBe(true);
+  });
+
+  it("retains Vyuh HTTP status classification when issues have params", () => {
+    const failure = responseAdapters.vyuh().errorAdapter?.adapt({
+      status: 409,
+      data: { errors: { non_field_errors: [{ message: "Conflict.", params: { version: "2" } }] } },
+    });
+    expect(failure).toMatchObject({
+      kind: "conflict",
+      status: 409,
+      retryable: false,
+      issues: [{ path: [], message: "Conflict.", params: { version: "2" } }],
+    });
+  });
+
+  it("keeps only string entries from malformed Vyuh params", () => {
+    const malformed = [null, "text", ["text"], {}, { count: 2 }];
+    const mixed = { label: "", count: 2, enabled: false, nested: { value: "text" }, empty: null };
+    const failure = responseAdapters.vyuh().errorAdapter?.adapt({
+      status: 422,
+      data: {
+        errors: {
+          title: [...malformed, mixed].map((params) => ({ message: "Invalid title.", params })),
+        },
+      },
+    });
+    expect(failure?.issues.map((issue) => issue.message)).toEqual(Array(6).fill("Invalid title."));
+    for (const issue of failure?.issues.slice(0, -1) ?? []) {
+      expect(issue).not.toHaveProperty("params");
+    }
+    expect(failure?.issues.at(-1)?.params).toEqual({ label: "" });
+  });
+
+  it("exposes Vyuh params with the mapped field message after form submission", async () => {
+    const Draft = schema({ id: fields.ID(), text: fields.Str({ wireName: "instruction" }) });
+    const Drafts = resource({
+      name: "drafts",
+      url: "drafts",
+      schema: Draft,
+      key: "id",
+      operations: { create: operation.create() },
+    });
+    const params = { fix_start: "10", fix_end: "10", replacement: " from=example" };
+    const api = createUiCogs({
+      resources: [Drafts],
+      responseAdapter: responseAdapters.vyuh(),
+      transport: {
+        request: async () => ({
+          status: 422,
+          data: {
+            source: "validation",
+            code: "validation_error",
+            detail: "Validation failed.",
+            errors: {
+              instruction: [{ code: "missing_source", message: "Choose a source.", params }],
+            },
+          },
+        }),
+      },
+    });
+    const form = api
+      .resource(Drafts)
+      .form(Draft.keep("text").toForm({ mode: "create" }), { text: "Choose one" });
+    try {
+      const issue = { path: ["text"], code: "missing_source", message: "Choose a source.", params };
+      await expect(form.submit()).resolves.toMatchObject({
+        success: false,
+        failure: { kind: "validation", status: 422, issues: [{ ...issue, path: ["instruction"] }] },
+      });
+      expect(form.issues).toMatchObject([issue]);
+      expect(form.unboundIssues).toEqual([]);
+    } finally {
+      form.dispose();
+      api.dispose();
+    }
   });
 
   it("adapts Laravel and Spring Data pagination contracts", () => {

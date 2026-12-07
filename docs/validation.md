@@ -122,6 +122,7 @@ interface ValidationIssue {
   readonly code: string;
   readonly source: "parse" | "client" | "server";
   readonly severity: "error" | "warning";
+  readonly params?: Readonly<Record<string, string>>;
   readonly metadata?: Readonly<Record<string, unknown>>;
 }
 ```

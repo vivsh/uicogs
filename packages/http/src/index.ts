@@ -806,14 +806,25 @@ function collectVyuhIssues(
   if (Array.isArray(value)) return value.flatMap((item) => collectVyuhIssues(item, path));
   if (typeof value === "string") return [serverIssue(path, value)];
   if (!isRecord(value)) return [];
-  if (typeof value.message === "string")
-    return [serverIssue(path, value.message, String(value.code ?? "server"))];
+  if (typeof value.message === "string") {
+    const issue = serverIssue(path, value.message, String(value.code ?? "server"));
+    const params = readVyuhIssueParams(value.params);
+    return [params ? { ...issue, params } : issue];
+  }
   return Object.entries(value).flatMap(([name, nested]) =>
     collectVyuhIssues(
       nested,
       name === "non_field_errors" || name === "detail" ? path : [...path, name],
     ),
   );
+}
+
+function readVyuhIssueParams(value: unknown): ValidationIssue["params"] {
+  if (!isRecord(value)) return undefined;
+  const entries = Object.entries(value).filter(
+    (entry): entry is [string, string] => typeof entry[1] === "string",
+  );
+  return entries.length ? Object.freeze(Object.fromEntries(entries)) : undefined;
 }
 
 function parseLinks(value: string | undefined): Readonly<Record<string, string>> {

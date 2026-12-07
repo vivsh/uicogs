@@ -1,6 +1,6 @@
 # @uicogs/core API
 
-Declaration SHA-256: `fb501b803d6fa8341729884e9074b502f5f0a9592297a1e26eb4c000fbb44495`
+Declaration SHA-256: `19306ca724e66f847bb6663aa07599db443bdc7091d422568607881fd7901409`
 
 ```ts
 // index.d.ts
@@ -200,6 +200,8 @@ interface ValidationIssue {
     readonly code: string;
     readonly source: "parse" | "client" | "server";
     readonly severity: "error" | "warning";
+    /** String parameters supplied alongside the issue. */
+    readonly params?: Readonly<Record<string, string>>;
     readonly metadata?: Readonly<Record<string, unknown>>;
 }
 interface ValidationResult {

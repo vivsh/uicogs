@@ -83,6 +83,9 @@ Vyuh objects and bounded lists are direct JSON. Database-backed lists use one-in
 
 The error profile reads `source`, `code`, `detail`, and nested `errors`. Leaf `code` and
 `message` values become server issues. `non_field_errors` becomes a form-level issue.
+String entries in a leaf's `params` map are copied unchanged to `ValidationIssue.params`.
+Other entries are discarded, and the property is omitted when no string entries remain.
+After a form submission, the parameters are available on `form.issues` alongside each bound field message.
 
 ### JSON:API
 
